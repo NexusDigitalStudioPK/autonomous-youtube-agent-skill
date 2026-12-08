@@ -18,14 +18,28 @@ def get_font(size: int):
 def create_thumbnail(manifest: dict, destination: Path):
     first = manifest["scenes"][0]
     media = Path(first["media_path"])
+    frame_path = destination.with_name("thumbnail_source.jpg")
+    source_path = media
+    if media.suffix.lower() in {".mp4", ".mov", ".webm", ".m4v"}:
+        # Extract an actual frame from video assets instead of producing a blank thumbnail.
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-ss", "1", "-i", str(media), "-frames:v", "1",
+             "-vf", "scale=1280:720:force_original_aspect_ratio=decrease",
+             str(frame_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
+        if result.returncode == 0 and frame_path.is_file():
+            source_path = frame_path
     try:
-        with Image.open(media) as source:
+        with Image.open(source_path) as source:
             image = source.convert("RGB")
             image.thumbnail((1280, 720))
             canvas = Image.new("RGB", (1280, 720), (10, 14, 25))
             canvas.paste(image, ((1280-image.width)//2, (720-image.height)//2))
     except Exception:
         canvas = Image.new("RGB", (1280, 720), (10, 14, 25))
+    finally:
+        frame_path.unlink(missing_ok=True)
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     draw.rectangle((0, 430, 1280, 720), fill=(0, 0, 0, 175))
@@ -68,8 +82,6 @@ def assemble(manifest_path: Path, output_dir: Path = OUTPUT):
                    "-c:v", "libx264", "-preset", "medium", "-crf", "21",
                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", str(output)]
         else:
-            # Still images get a restrained slow zoom (Ken Burns) effect.
-            frames = max(1, int(duration * 30))
             vf = ("scale=2200:1238:force_original_aspect_ratio=increase,"
                   "crop=2200:1238,zoompan=z='min(zoom+0.00025,1.08)':d=1:"
                   "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1920x1080:fps=30,"
@@ -87,7 +99,6 @@ def assemble(manifest_path: Path, output_dir: Path = OUTPUT):
                  "-c", "copy", str(raw)], logger)
     final = output_dir / "final_video.mp4"
     captions = Path(manifest["captions_path"]).resolve()
-    # FFmpeg subtitles filter uses forward slashes and escaped drive-colons on Windows.
     sub_path = captions.as_posix().replace(":", r"\:")
     style = "FontName=Arial,FontSize=22,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,BorderStyle=1,Outline=2,Shadow=1,Alignment=2,MarginV=48"
     run_command(["ffmpeg", "-y", "-i", str(raw), "-vf", f"subtitles='{sub_path}':force_style='{style}'",
