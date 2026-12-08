@@ -1,0 +1,33 @@
+{
+  "title": "The Science of a Beautiful Night Sky",
+  "description": "A short original astronomy explainer. Review all facts and visuals before publishing.",
+  "tags": [
+    "astronomy",
+    "science",
+    "night sky",
+    "education"
+  ],
+  "privacy_status": "private",
+  "category_id": "27",
+  "language": "en",
+  "scenes": [
+    {
+      "id": "scene-01",
+      "heading": "Look Up",
+      "narration": "On a clear night, the sky becomes a window into a much larger universe.",
+      "visual_query": "starry night sky above a quiet mountain range, wide cinematic landscape"
+    },
+    {
+      "id": "scene-02",
+      "heading": "A Moving Sky",
+      "narration": "As Earth rotates, stars appear to move across the sky, even though their positions relative to one another change very slowly.",
+      "visual_query": "long exposure star trails over a mountain landscape"
+    },
+    {
+      "id": "scene-03",
+      "heading": "Our Place",
+      "narration": "Every point of light is a reminder that our planet is part of a vast and changing cosmos.",
+      "visual_query": "Milky Way galaxy rising over a dark landscape"
+    }
+  ]
+}
