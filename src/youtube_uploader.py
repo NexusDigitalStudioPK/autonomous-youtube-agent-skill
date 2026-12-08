@@ -35,6 +35,9 @@ def upload(video_path: Path, manifest: dict, captions_path: Path | None, thumbna
     if not video_path.is_file() or video_path.stat().st_size == 0:
         raise FileNotFoundError(f"Video does not exist or is empty: {video_path}")
     service = youtube_service()
+    privacy = manifest.get("privacy_status", os.getenv("YOUTUBE_PRIVACY_STATUS", "private"))
+    if privacy not in {"private", "unlisted", "public"}:
+        raise ValueError("privacy_status must be private, unlisted, or public.")
     description = manifest.get("description", "")
     chapters = manifest.get("chapters", [])
     if chapters:
@@ -46,12 +49,14 @@ def upload(video_path: Path, manifest: dict, captions_path: Path | None, thumbna
         "categoryId": str(manifest.get("category_id", os.getenv("YOUTUBE_CATEGORY_ID", "27"))),
         "defaultLanguage": manifest.get("language", "en")
     }, "status": {
-        "privacyStatus": manifest.get("privacy_status", os.getenv("YOUTUBE_PRIVACY_STATUS", "private")),
+        "privacyStatus": privacy,
         "selfDeclaredMadeForKids": False
     }}
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True)
     request = service.videos().insert(part="snippet,status", body=body, media_body=media)
     response = None
+    # The Google client retains the resumable session between next_chunk calls.
+    # Do not restart a completed/ambiguous upload as a new videos.insert request.
     while response is None:
         try:
             status, response = request.next_chunk()
@@ -61,33 +66,56 @@ def upload(video_path: Path, manifest: dict, captions_path: Path | None, thumbna
             code = getattr(exc.resp, "status", 0)
             if code in (400, 401, 403, 404):
                 raise RuntimeError(f"Permanent YouTube API upload error ({code}): {exc}") from exc
-            logger.exception("Transient upload error; resumable request will be retried")
-            time.sleep(min(60, 2 ** random.randint(1, 5)))
+            logger.exception("Resumable upload request returned HTTP %s; stopping to avoid duplicate upload", code)
+            raise RuntimeError(
+                f"YouTube upload interrupted with HTTP {code}. Check YouTube Studio before retrying; "
+                "the resumable upload may have reached YouTube. Original error: {exc}"
+            ) from exc
+        except Exception as exc:
+            logger.exception("Resumable upload interrupted; stopping to avoid duplicate upload")
+            raise RuntimeError(
+                f"YouTube upload was interrupted: {exc}. Check YouTube Studio before retrying "
+                "to avoid creating a duplicate video."
+            ) from exc
     video_id = response.get("id")
     if not video_id:
         raise RuntimeError(f"YouTube returned no video id: {response}")
-    # Optional thumbnail and caption upload. Failures are reported, not hidden.
+    # The video is already published/private at this point. Optional asset errors
+    # must not cause the pipeline to repeat videos.insert and create a duplicate.
     thumbnail_status = "not_requested"
+    captions_status = "not_requested"
+    warnings = []
     if thumbnail_path and thumbnail_path.is_file():
-        service.thumbnails().set(videoId=video_id,
-            media_body=MediaFileUpload(str(thumbnail_path), mimetype="image/jpeg")).execute()
-        thumbnail_status = "uploaded"
-    caption_status = "not_requested"
+        try:
+            service.thumbnails().set(videoId=video_id,
+                media_body=MediaFileUpload(str(thumbnail_path), mimetype="image/jpeg")).execute()
+            thumbnail_status = "uploaded"
+        except Exception as exc:
+            thumbnail_status = "failed"
+            warnings.append(f"Thumbnail upload failed: {exc}")
+            logger.exception("Video uploaded but thumbnail upload failed")
     if captions_path and captions_path.is_file():
-        service.captions().insert(
-            part="snippet",
-            body={"snippet": {"videoId": video_id, "language": manifest.get("language", "en"),
-                              "name": "English", "isDraft": False}},
-            media_body=MediaFileUpload(str(captions_path), mimetype="application/octet-stream")
-        ).execute()
-        caption_status = "uploaded"
+        try:
+            service.captions().insert(
+                part="snippet",
+                body={"snippet": {"videoId": video_id, "language": manifest.get("language", "en"),
+                                  "name": "English", "isDraft": False}},
+                media_body=MediaFileUpload(str(captions_path), mimetype="application/octet-stream")
+            ).execute()
+            captions_status = "uploaded"
+        except Exception as exc:
+            captions_status = "failed"
+            warnings.append(f"Caption upload failed: {exc}")
+            logger.exception("Video uploaded but caption upload failed")
     result = {
         "status": "uploaded", "video_id": video_id,
         "youtube_url": f"https://www.youtube.com/watch?v={video_id}",
         "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
-        "privacy_status": body["status"]["privacyStatus"],
-        "thumbnail_status": thumbnail_status, "captions_status": caption_status
+        "privacy_status": privacy,
+        "thumbnail_status": thumbnail_status, "captions_status": captions_status,
+        "warnings": warnings
     }
+    OUTPUT.mkdir(parents=True, exist_ok=True)
     (OUTPUT / "upload_result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     logger.info("UPLOAD_SUCCESS %s", json.dumps(result))
     return result
