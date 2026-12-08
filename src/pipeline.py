@@ -57,8 +57,9 @@ def run(script_json: str, skip_upload: bool = False, max_retries: int = 3):
     }
     if not skip_upload:
         logger.info("STATE_YOUTUBE_UPLOAD")
-        result.update(retry_stage("upload", lambda: upload(video_path, manifest,
-            Path(manifest["captions_path"]), thumb_path), max_retries, logger))
+        # Publishing is an external side effect. The uploader resumes its own
+        # chunked session; do not restart videos.insert after an ambiguous error.
+        result.update(upload(video_path, manifest, Path(manifest["captions_path"]), thumb_path))
     logger.info("STATE_DONE %s", json.dumps(result))
     return result
 
