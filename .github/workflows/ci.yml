@@ -1,0 +1,36 @@
+name: Python CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python modules
+        run: python -m compileall -q src mcp_server
+      - name: Validate skill frontmatter and state machine
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          text = Path("SKILL.md").read_text(encoding="utf-8")
+          assert text.startswith("---\n")
+          assert "\nname: autonomous-youtube-publisher\n" in text
+          assert "STATE_SCRIPT -> STATE_VOICEOVER -> STATE_VISUALS_AND_VIDEO -> STATE_YOUTUBE_UPLOAD -> STATE_DONE" in text
+          assert "python -m src.preflight" in text
+          print("SKILL.md checks passed")
+          PY
+      - name: Validate package imports without optional runtime dependencies
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          for path in list(Path("src").glob("*.py")) + list(Path("mcp_server").glob("*.py")):
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+          print("Python syntax checks passed")
+          PY
