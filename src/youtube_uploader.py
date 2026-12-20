@@ -38,6 +38,11 @@ def upload(video_path: Path, manifest: dict, captions_path: Path | None, thumbna
     privacy = manifest.get("privacy_status", os.getenv("YOUTUBE_PRIVACY_STATUS", "private"))
     if privacy not in {"private", "unlisted", "public"}:
         raise ValueError("privacy_status must be private, unlisted, or public.")
+    if privacy == "public" and os.getenv("YOUTUBE_PUBLIC_UPLOAD_CONFIRMATION") != "I_UNDERSTAND_PUBLIC_UPLOAD":
+        raise PermissionError(
+            "Public uploads require YOUTUBE_PUBLIC_UPLOAD_CONFIRMATION="
+            "I_UNDERSTAND_PUBLIC_UPLOAD. Review the video and set this value explicitly."
+        )
     description = manifest.get("description", "")
     chapters = manifest.get("chapters", [])
     if chapters:
